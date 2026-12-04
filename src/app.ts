@@ -8,6 +8,7 @@ import { admin } from "./admin";
 import { v1 } from "./routes";
 import { totp } from "./totp-routes";
 import { hooks, phone } from "./phone";
+import { notify } from "./notify-email";
 import { adminLogin } from "./admin-login";
 import { STATUS_CSS, STATUS_HTML, STATUS_JS, statusData } from "./status";
 
@@ -50,6 +51,7 @@ app.route("/auth/admin", adminLogin);
 app.route("/admin", admin);
 app.route("/v1/totp", totp);
 app.route("/v1/phone", phone);
+app.route("/v1/email", notify);
 app.route("/hooks", hooks);
 app.route("/v1", v1);
 

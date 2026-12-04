@@ -18,14 +18,14 @@ export const testOutbox: Message[] = [];
 
 const today = () => new Date().toISOString().slice(0, 10); // UTC date
 
-type Attempt = { provider: string; ok: boolean; error: string | null; ms: number };
-type Provider = { name: string; send: () => Promise<SendResult> };
+export type Attempt = { provider: string; ok: boolean; error: string | null; ms: number };
+export type Provider = { name: string; send: () => Promise<SendResult> };
 
 /**
  * Try providers in order; first success wins. A provider that reports a quota error
  * is remembered in `settings` as exhausted until midnight UTC and skipped.
  */
-async function tryProviders(env: Env, providers: Provider[], attempts: Attempt[]): Promise<string | null> {
+export async function tryProviders(env: Env, providers: Provider[], attempts: Attempt[]): Promise<string | null> {
   // One read: which providers are used up today + the admin's on/off switches and order.
   const keys = [...providers.map((p) => `exhausted:${p.name}`), "providers"];
   const { results } = await env.DB.prepare(
