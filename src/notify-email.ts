@@ -40,6 +40,7 @@ const Body = z.object({
   footer: z.string().max(200).optional(),
   image: z.object({ url: Url, alt: z.string().max(80) }).strict().optional(),
   stats: z.array(z.object({ value: z.string().min(1).max(12), label: z.string().min(1).max(20), color: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional() }).strict()).max(3).optional(),
+  logo: Url.optional(),
   color: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
 }).strict();
 type NotifyBody = z.infer<typeof Body>;
@@ -57,7 +58,8 @@ export function notifyEmail(appName: string, b: NotifyBody) {
 <div style="display:none;max-height:0;overflow:hidden">${esc(b.preheader ?? b.paragraphs[0])}</div>
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center" style="padding:24px 12px">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:480px;background:#ffffff;border-radius:24px">
-<tr><td align="center" style="padding:28px 24px 4px;font-size:26px;font-weight:800;letter-spacing:-0.5px;color:${accent}">${esc(appName.toLowerCase())}</td></tr>
+${b.logo ? `<tr><td align="center" style="padding:28px 24px 0"><img src="${esc(b.logo)}" width="56" height="56" alt="" style="display:block;width:56px;height:56px;border:0;border-radius:14px"></td></tr>` : ""}
+<tr><td align="center" style="padding:${b.logo ? 8 : 28}px 24px 4px;font-size:26px;font-weight:800;letter-spacing:-0.5px;color:${accent}">${esc(appName.toLowerCase())}</td></tr>
 ${b.image ? `<tr><td align="center" style="padding:12px 24px 0"><img src="${esc(b.image.url)}" width="180" height="180" alt="${esc(b.image.alt)}" style="display:block;width:180px;height:180px;border:0"></td></tr>` : ""}
 <tr><td align="center" style="padding:16px 28px 0;font-size:28px;line-height:1.2;font-weight:800;color:#3c3c3c">${esc(b.heading)}</td></tr>
 ${statRow}
@@ -81,7 +83,7 @@ notify.post("/notify", async (c) => {
 
   // Links only to the app's own sites.
   const okHost = (u: string) => app.allowed_origins.some((o) => { try { return new URL(u).origin === new URL(o).origin; } catch { return false; } });
-  if (!okHost(b.button.url) || !okHost(b.unsubscribe_url) || (b.image && !okHost(b.image.url))) return c.json({ error: "invalid_request", reason: "link_not_allowed" }, 400);
+  if (!okHost(b.button.url) || !okHost(b.unsubscribe_url) || (b.image && !okHost(b.image.url)) || (b.logo && !okHost(b.logo))) return c.json({ error: "invalid_request", reason: "link_not_allowed" }, 400);
 
   const day = utcDay();
   const { results } = await c.env.DB.prepare(
