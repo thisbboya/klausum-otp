@@ -58,7 +58,6 @@ describe("notification emails", () => {
     expect(m.to).toEqual(["ama@example.com"]);
     expect(m.subject).toBe("Your 5-day streak ends tonight 🔥");
     expect(m.headers).toEqual({ "List-Unsubscribe": "<https://klausum.study/email-prefs?t=abc>", "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" });
-    expect(m.html).not.toMatch(/<img/i);
     expect(m.html).toContain("https://klausum.study/dashboard");
     expect(m.text).toContain("Stop these emails: https://klausum.study/email-prefs?t=abc");
   });
@@ -75,7 +74,17 @@ describe("notification emails", () => {
     expect((await call(body({ button: { label: "x", url: "https://evil.example/" } }))).status).toBe(400);
     expect((await call(body({ unsubscribe_url: "http://klausum.study/x" }))).status).toBe(400);
     expect((await call({ ...body(), bcc: "x@y.z" })).status).toBe(400);
+    expect((await call(body({ image: { url: "https://evil.example/x.png", alt: "x" } }))).status).toBe(400);
     expect(sent).toHaveLength(0);
+  });
+
+  it("show the app's own picture and stat tiles", async () => {
+    await setCfg({ [appId]: 10 });
+    await call(body({ image: { url: "https://klausum.study/email/sono-happy.png", alt: "Sono" }, stats: [{ value: "5", label: "Day streak" }] }));
+    const h = sent[0].body.html;
+    expect(h).toContain('src="https://klausum.study/email/sono-happy.png"');
+    expect(h).toContain("Day streak");
+    expect(sent[0].body.text).toContain("Day streak: 5");
   });
 
   it("stop at the app cap and at the global budget that protects login codes", async () => {

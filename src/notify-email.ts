@@ -8,7 +8,8 @@
  *  - Off for every app until the owner sets a cap in settings key "notify":
  *      {"apps": {"<app_id>": 40}, "global": 60}
  *    "global" protects the free email quota for login codes (Resend: 100/day).
- *  - One fixed, plain template: no images, no tracking pixels, no click-tracking links.
+ *  - One fixed template. An optional picture and up to 3 stat tiles, served from the app's own site
+ *    (same image for everyone, so it can't track opens). No tracking pixels, no click-tracking links.
  *  - Every email carries List-Unsubscribe + List-Unsubscribe-Post (one-click, RFC 8058).
  *  - Button and unsubscribe links must be https on one of the app's allowed origins.
  *  - Test keys (kotp_test_) run every check and send nothing.
@@ -37,24 +38,33 @@ const Body = z.object({
   button: z.object({ label: z.string().min(1).max(40), url: Url }),
   unsubscribe_url: Url,
   footer: z.string().max(200).optional(),
+  image: z.object({ url: Url, alt: z.string().max(80) }).strict().optional(),
+  stats: z.array(z.object({ value: z.string().min(1).max(12), label: z.string().min(1).max(20), color: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional() }).strict()).max(3).optional(),
+  color: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
 }).strict();
 type NotifyBody = z.infer<typeof Body>;
 
-/** Plain, readable on any phone, light and dark safe. No images, no trackers. */
+/** Big, friendly, centred layout that works on any phone, light or dark. No trackers. */
 export function notifyEmail(appName: string, b: NotifyBody) {
-  const text = [b.heading, "", ...b.paragraphs.flatMap((p) => [p, ""]), `${b.button.label}: ${b.button.url}`, "",
-    b.footer ?? `You get this because you use ${appName}.`, `Stop these emails: ${b.unsubscribe_url}`].join("\n");
-  const html = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>${esc(b.subject)}</title></head>
-<body style="margin:0;padding:0;background:#f5f5f7;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;color:#1d1d1f">
+  const accent = b.color ?? "#1cb0f6";
+  const stats = b.stats ?? [];
+  const text = [b.heading, "", ...stats.map((x) => `${x.label}: ${x.value}`), ...(stats.length ? [""] : []), ...b.paragraphs.flatMap((p) => [p, ""]),
+    `${b.button.label}: ${b.button.url}`, "", b.footer ?? `You get this because you use ${appName}.`, `Stop these emails: ${b.unsubscribe_url}`].join("\n");
+  const statRow = stats.length ? `<tr><td style="padding:8px 20px 4px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>${stats.map((x) =>
+    `<td align="center" width="${Math.floor(100 / stats.length)}%" style="padding:8px 4px"><div style="font-size:34px;line-height:1.1;font-weight:800;color:${x.color ?? "#ff9600"}">${esc(x.value)}</div><div style="font-size:15px;color:#777777;padding-top:4px">${esc(x.label)}</div></td>`).join("")}</tr></table></td></tr>` : "";
+  const html = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><meta name="supported-color-schemes" content="light dark"><title>${esc(b.subject)}</title></head>
+<body style="margin:0;padding:0;background:#f7f7f7;font-family:'Nunito','Segoe UI',-apple-system,BlinkMacSystemFont,Roboto,Arial,sans-serif;color:#3c3c3c">
 <div style="display:none;max-height:0;overflow:hidden">${esc(b.preheader ?? b.paragraphs[0])}</div>
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center" style="padding:24px 12px">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:480px;background:#ffffff;border-radius:18px">
-<tr><td style="padding:28px 28px 8px;font-size:13px;font-weight:600;color:#6e6e73">${esc(appName)}</td></tr>
-<tr><td style="padding:0 28px;font-size:22px;line-height:1.3;font-weight:700">${esc(b.heading)}</td></tr>
-${b.paragraphs.map((p) => `<tr><td style="padding:12px 28px 0;font-size:16px;line-height:1.5">${esc(p)}</td></tr>`).join("\n")}
-<tr><td style="padding:24px 28px 28px"><a href="${esc(b.button.url)}" style="display:inline-block;background:#0071e3;color:#ffffff;text-decoration:none;font-weight:600;font-size:16px;padding:12px 22px;border-radius:12px">${esc(b.button.label)}</a></td></tr>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:480px;background:#ffffff;border-radius:24px">
+<tr><td align="center" style="padding:28px 24px 4px;font-size:26px;font-weight:800;letter-spacing:-0.5px;color:${accent}">${esc(appName.toLowerCase())}</td></tr>
+${b.image ? `<tr><td align="center" style="padding:12px 24px 0"><img src="${esc(b.image.url)}" width="180" height="180" alt="${esc(b.image.alt)}" style="display:block;width:180px;height:180px;border:0"></td></tr>` : ""}
+<tr><td align="center" style="padding:16px 28px 0;font-size:28px;line-height:1.2;font-weight:800;color:#3c3c3c">${esc(b.heading)}</td></tr>
+${statRow}
+${b.paragraphs.map((p) => `<tr><td align="center" style="padding:12px 32px 0;font-size:17px;line-height:1.5;color:#4b4b4b">${esc(p)}</td></tr>`).join("\n")}
+<tr><td align="center" style="padding:28px 28px 32px"><a href="${esc(b.button.url)}" style="display:block;max-width:320px;background:${accent};color:#ffffff;text-decoration:none;font-weight:800;font-size:17px;letter-spacing:0.8px;text-transform:uppercase;padding:15px 20px;border-radius:16px;border-bottom:4px solid rgba(0,0,0,0.2)">${esc(b.button.label)}</a></td></tr>
 </table>
-<p style="max-width:480px;margin:16px auto 0;font-size:12px;line-height:1.5;color:#86868b">${esc(b.footer ?? `You get this because you use ${appName}.`)} <a href="${esc(b.unsubscribe_url)}" style="color:#86868b">Stop these emails</a></p>
+<p style="max-width:440px;margin:18px auto 0;font-size:13px;line-height:1.5;color:#8a8a8a;text-align:center">${esc(b.footer ?? `You get this because you use ${appName}.`)}<br><a href="${esc(b.unsubscribe_url)}" style="color:#8a8a8a">Unsubscribe</a></p>
 </td></tr></table></body></html>`;
   return { subject: b.subject, text, html, headers: { "List-Unsubscribe": `<${b.unsubscribe_url}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" } };
 }
@@ -71,7 +81,7 @@ notify.post("/notify", async (c) => {
 
   // Links only to the app's own sites.
   const okHost = (u: string) => app.allowed_origins.some((o) => { try { return new URL(u).origin === new URL(o).origin; } catch { return false; } });
-  if (!okHost(b.button.url) || !okHost(b.unsubscribe_url)) return c.json({ error: "invalid_request", reason: "link_not_allowed" }, 400);
+  if (!okHost(b.button.url) || !okHost(b.unsubscribe_url) || (b.image && !okHost(b.image.url))) return c.json({ error: "invalid_request", reason: "link_not_allowed" }, 400);
 
   const day = utcDay();
   const { results } = await c.env.DB.prepare(
