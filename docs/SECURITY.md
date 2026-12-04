@@ -82,6 +82,15 @@ and skip only the per-IP limit. Used for development and benchmarks. Test: `test
 | The website ties a check to the signed-in user | ✅ | Klausum signs `user|check` with an HMAC ticket before polling | Klausum `notify.functions.ts` |
 | We never message users on WhatsApp | ✅ | incoming messages only (free); nothing is sent back | review |
 
+## Notification emails
+| Risk | What stops it |
+|---|---|
+| An app key used to spam people | Off until the owner sets a per-app daily cap, plus a global cap |
+| Notifications using up the quota for login codes | Global cap (default 60) below the provider's 100/day |
+| Phishing links in a "Klausum" email | Button and unsubscribe links must be https on the app's allowed origins |
+| HTML injection | Every field is escaped. Strict schema, so unknown fields (bcc, attachments) are refused |
+| Tracking children | No images, pixels or click-tracking. One-click unsubscribe (RFC 8058) on every email |
+
 ## Control-room AI assistant
 
 | Rule | Status | How | Test |

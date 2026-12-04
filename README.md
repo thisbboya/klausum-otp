@@ -140,6 +140,9 @@ Open `link` for the user. Errors: `400 method_unavailable` (that method isn't se
 ### `GET /v1/phone/status/:request_id`
 `{ "status": "pending" | "expired" }` or `{ "status": "verified", "phone": "+233241234567" }`. Poll every few seconds.
 
+### `POST /v1/email/notify`
+Sends one plain notification email (for example a study reminder), with one-click unsubscribe. Body: `{to, category, subject, preheader?, heading, paragraphs[1-5], button:{label,url}, unsubscribe_url, footer?}`. Links must be `https` and on the app's allowed origins. No images and no tracking. **Off by default**: the owner turns it on per app with a daily cap (see RUNBOOK §11). Returns `202`, `403 notify_disabled` or `429 daily_budget_used`. Test keys return a preview and send nothing.
+
 ### Admin (`Authorization: Bearer <ADMIN_TOKEN>`)
 `POST /admin/apps` `{ "name": "my-app", "display_name": "My App", "allowed_origins": ["https://my.app"], "daily_cap": 300, "otp_ttl_seconds": 300, "sms_app_hash": "FA+9qCX9VSu", "mode": "live" | "test" }` → the key, **shown once**. `GET /admin/apps`, `GET /admin/stats`.
 

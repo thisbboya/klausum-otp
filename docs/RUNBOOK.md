@@ -69,6 +69,16 @@ live logs `npx wrangler tail klausum-otp`, Cloudflare dashboard → Workers & Pa
 - **WhatsApp:** Meta app → WhatsApp → Configuration: webhook `https://otp.klausum.study/hooks/whatsapp`, subscribed to **messages**. A `401` in the logs means `WHATSAPP_APP_SECRET` is wrong.
 - **Tell users:** "Try the other button (Telegram / WhatsApp), or try again in a minute."
 
+## 11. Notification emails (`/v1/email/notify`)
+- Turned on per app by the D1 setting `notify`: `{"apps":{"<app_id>":<daily cap>},"global":60}`. Remove an app from `apps` to stop it at once.
+- `global` is the most notification emails a day for all apps together. Keep it well under Resend's 100/day so login codes always have room.
+- Counters: `notify:sent`, `notify:sent:<app_id>` and `notify:cat:<category>` in `stats_daily`.
+- Klausum's study emails run hourly at :20 from Supabase. Switch them with `STUDENT_EMAILS_MODE` in Klausum's `app_secrets`: `off`, `owner` (only `OWNER_EMAIL`) or `live`.
+
+```
+npx wrangler d1 execute klausum-otp --remote --command "SELECT value FROM settings WHERE key='notify'"
+```
+
 ## Useful commands
 ```bash
 npm run admin -- stats:today
