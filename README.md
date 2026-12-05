@@ -1,106 +1,94 @@
-# Klausum OTP
+# klausum-otp
 
-Free, fast, open-source one-time codes for your app: **email codes**, **SMS codes** and
-**authenticator-app (TOTP) codes**, plus **free phone-number checks through Telegram and WhatsApp**,
-running entirely on free tiers (Cloudflare Workers + D1, Resend, AhaSend). MIT licensed.
+The login-code service behind [Klausum](https://klausum.study). It sends 6-digit codes by email or SMS, checks
+authenticator-app codes, and can confirm a phone number through Telegram or WhatsApp without sending an SMS at all.
 
-Live service: **https://otp.klausum.study** · Health: [`/health`](https://otp.klausum.study/health) · Control room: [`/admin`](https://otp.klausum.study/admin)
+I built it because every OTP provider I looked at either charged per message or wasn't usable from Ghana. This one
+runs on Cloudflare Workers and D1, sends email through Resend (with AhaSend as a backup), and sends SMS from an
+old Android phone. All of that fits in free plans. MIT licensed.
 
-- 6-digit codes from a CSPRNG (no modulo bias), stored only as HMAC hashes, 5-minute expiry, single use, 5 tries
-- Rate limits per person, per IP, per app; verify limits; admin brute-force lock-out
-- **Refuses throwaway emails** (10 000+ temp-mail domains) and domains that can't receive mail
-- Email via Resend, automatic fallback to AhaSend; SMS via your own Android phone (SMSGate, end-to-end encrypted; textbee optional) with email fallback
-- **Phone checks without SMS:** the user confirms their number in Telegram (shares their own contact) or WhatsApp (sends us a code) — see [docs/PHONE-CHECK.md](docs/PHONE-CHECK.md)
-- **Control room** at `/admin` (Apple-style, works on a phone) with one-tap fixes and an optional AI assistant
-- Android SMS Retriever format, so apps can read the code automatically
-- TOTP enrolment with QR code, encrypted secrets, replay protection
-- One database round trip per request · `Server-Timing` on every response
-- Full test suite (`npm test`) covering every security rule — see [docs/SECURITY.md](docs/SECURITY.md)
+Running at https://otp.klausum.study ([health check](https://otp.klausum.study/health)).
 
----
+## What it does
 
-## Quick start (5 minutes) — use the hosted service
+- Codes come from `crypto.getRandomValues`, are stored only as HMAC hashes, expire after 5 minutes, work once,
+  and lock after 5 wrong tries
+- Rate limits per person, per IP and per app
+- Turns away throwaway email addresses (a list of 10,000+ temp-mail domains) and domains with no mail server
+- SMS goes out through [SMSGate](https://sms-gate.app) on an Android phone, encrypted end to end. If the phone is
+  offline the code goes by email instead
+- Phone checks without SMS: the user shares their contact with a Telegram bot, or sends a code to a WhatsApp number.
+  Details in [docs/PHONE-CHECK.md](docs/PHONE-CHECK.md)
+- Authenticator (TOTP) setup with a QR code. Secrets are encrypted and a code can't be reused
+- Android SMS Retriever format, so Android apps can fill the code in by themselves
+- An admin page at `/admin` for keys, logs, providers and blocklists. It works on a phone
+- Tests for every security rule (`npm test`). What they cover is in [docs/SECURITY.md](docs/SECURITY.md)
 
-**1. Get an API key.** Keys look like `kotp_live_…` (real delivery) or `kotp_test_…` (everything works, nothing is delivered — use it while developing). Ask the owner for one, or [host your own](#host-your-own-copy-for-free-15-minutes).
+From Accra, send and verify both come back in about 150 ms. Most of that is the trip to the database in Europe,
+since Cloudflare has no free database region in Africa yet.
 
-**2. Call it from your server** — never from a browser or mobile app; your key is a secret.
+## Using it
+
+You need an API key. `kotp_live_…` keys really send. `kotp_test_…` keys do everything except send, which is what
+you want while building. Call it from your server only, never from a browser or app, because the key is a secret.
 
 ```ts
-// npm package source: packages/sdk (zero dependencies, ~4 KB)
+// client in packages/sdk, no dependencies
 import { createOtpClient } from "@klausum/otp";
 
 const otp = createOtpClient({ apiKey: process.env.KLAUSUM_OTP_KEY! });
 
-// 1. send
 const { requestId, resendAfter } = await otp.sendOtp({
   channel: "email",
   to: "ama@example.com",
-  endUserIp: req.headers["cf-connecting-ip"], // so per-IP limits apply per person, not to your server
+  endUserIp: req.headers["cf-connecting-ip"], // so the per-IP limit is per user, not per server
 });
 
-// 2. verify what the user typed
 const result = await otp.verifyOtp({ requestId, code: "482913" });
-if (result.valid) { /* log them in */ } else { /* result.reason, result.attemptsLeft */ }
+if (result.valid) {
+  // log them in
+}
 ```
 
-Or with plain `curl`:
+Or with curl:
 
 ```bash
-curl -X POST https://otp.klausum.study/v1/otp/send \
-  -H "Authorization: Bearer kotp_test_YOUR_KEY" -H "Content-Type: application/json" \
-  -d '{"channel":"email","to":"ama@example.com"}'
+curl -X POST https://otp.klausum.study/v1/otp/send   -H "Authorization: Bearer kotp_test_YOUR_KEY" -H "Content-Type: application/json"   -d '{"channel":"email","to":"ama@example.com"}'
 ```
 
-**3. Tie the code to the person in your own session.** Store `requestId` server-side (or sign it together
-with the email, like `src/routes/api/auth-code.ts` in Klausum does) so a code issued for one address can
-never be used to sign in as another.
+Keep `requestId` on your server, tied to the email it was sent to. Otherwise someone could get a code for their
+own address and use it to sign in as someone else. Klausum does this in `src/routes/api/auth-code.ts`.
 
-**4. Build the code screen.** One `<input autocomplete="one-time-code" inputmode="numeric">` (or six boxes
-with paste support), a 30-second "send a new code" countdown driven by `resendAfter`, and friendly messages
-for `invalid_code` / `expired` / `too_many_attempts`.
+For the code screen, use `<input autocomplete="one-time-code" inputmode="numeric">` so phones offer to paste the
+code, and show a 30-second countdown from `resendAfter` before allowing "send again".
 
----
-
-## Architecture
+## How it's put together
 
 ```
-Your web app / mobile app
-        │  (your own backend)
-        │  HTTPS + Authorization: Bearer kotp_…
-        ▼
-Cloudflare Worker  (TypeScript, Hono, Web Crypto only)        ← runs at the edge (Accra for Ghana)
-        │
-        ├── Cloudflare D1 (SQLite)   hashed codes, encrypted recipients, rate counters, logs, daily stats
-        ├── Email:  Resend  ──fallback──▶  AhaSend          (quota errors remembered until midnight UTC)
-        ├── SMS:    SMSGate on your Android phone (encrypted) ──fallback──▶ email
-        ├── Phone:  Telegram bot / WhatsApp webhooks (no SMS, free)
-        ├── Web:    web/ (React + Vite) → website at / and control room at /admin
-        ├── AI:     Gemini free tier, control-room assistant (optional)
-        ├── TOTP:   computed locally (RFC 6238), secrets AES-GCM encrypted
-        └── Cron:   cleanup 03:17 UTC · self-check every 15 min · daily summary 08:00 UTC
+your backend ──HTTPS──▶ Cloudflare Worker (Hono, Web Crypto)
+                          ├─ D1: hashed codes, encrypted recipients, rate counters, logs
+                          ├─ email: Resend, falls back to AhaSend
+                          ├─ SMS: SMSGate phone, falls back to email
+                          ├─ phone checks: Telegram bot, WhatsApp webhook
+                          └─ cron: cleanup 03:17 UTC, self-check every 15 min, daily summary 08:00 UTC
 ```
 
-`/send` writes the request in **one** D1 batch, answers `202` immediately, and delivers in the background
-(`ctx.waitUntil`). `/verify` is also **one** D1 batch. From Ghana both answer in ~150 ms; almost all of that
-is one round trip to D1 in Western Europe (no free database region exists in Africa — see
-[docs/RESEARCH.md](docs/RESEARCH.md)).
+`/send` saves the request in one D1 batch, answers `202` straight away and delivers in the background.
+`/verify` is one D1 batch too.
 
-| Path | What |
+| Path | What's in it |
 |---|---|
-| `src/routes.ts` | `/v1/otp/*` send · verify · resend · status |
-| `src/totp-routes.ts`, `src/totp.ts` | `/v1/totp/*` enroll · verify |
+| `src/routes.ts` | `/v1/otp/*` send, verify, resend, status |
+| `src/totp-routes.ts`, `src/totp.ts` | `/v1/totp/*` enroll, verify |
 | `src/delivery.ts`, `src/email.ts`, `src/sms.ts` | providers, fallback, templates |
 | `src/email-check.ts`, `src/disposable-domains.ts` | throwaway-email and MX checks |
-| `src/ratelimit.ts` | window counters |
-| `src/phone.ts` | `/v1/phone/*` Telegram/WhatsApp phone checks + `/hooks/*` webhooks |
+| `src/ratelimit.ts` | rate limit counters |
+| `src/phone.ts` | Telegram/WhatsApp phone checks and their webhooks |
 | `src/admin.ts`, `src/stats.ts`, `src/monitor.ts` | admin API, stats, alerts |
-| `src/assistant.ts`, `src/assistant-tools.ts`, `src/handbook.ts` | control-room AI assistant, its tools and the fix handbook |
-| `src/app.ts` / `src/index.ts` | routes / Worker entry (handlers only) |
-| `web/` | website + control room (React, built to `web/dist`, served as static assets) |
-| `packages/sdk` | `@klausum/otp` client |
+| `src/assistant*.ts`, `src/handbook.ts` | the optional helper in the admin page |
+| `web/` | website and admin page (React + Vite) |
+| `packages/sdk` | the `@klausum/otp` client |
 | `migrations/` | D1 schema |
-
----
 
 ## API reference
 
@@ -141,7 +129,7 @@ Open `link` for the user. Errors: `400 method_unavailable` (that method isn't se
 `{ "status": "pending" | "expired" }` or `{ "status": "verified", "phone": "+233241234567" }`. Poll every few seconds.
 
 ### `POST /v1/email/notify`
-Sends one plain notification email (for example a study reminder), with one-click unsubscribe. Body: `{to, category, subject, preheader?, heading, paragraphs[1-5], button:{label,url}, unsubscribe_url, footer?}`. Links must be `https` and on the app's allowed origins. No images and no tracking. **Off by default**: the owner turns it on per app with a daily cap (see RUNBOOK §11). Returns `202`, `403 notify_disabled` or `429 daily_budget_used`. Test keys return a preview and send nothing.
+Sends one plain notification email (for example a study reminder), with one-click unsubscribe. Body: `{to, category, subject, preheader?, heading, paragraphs[1-5], button:{label,url}, unsubscribe_url, footer?}`. Links must be `https` and on the app's allowed origins. No images and no tracking. Off by default. The owner turns it on per app with a daily cap (see RUNBOOK §11). Returns `202`, `403 notify_disabled` or `429 daily_budget_used`. Test keys return a preview and send nothing.
 
 ### Admin (`Authorization: Bearer <ADMIN_TOKEN>`)
 `POST /admin/apps` `{ "name": "my-app", "display_name": "My App", "allowed_origins": ["https://my.app"], "daily_cap": 300, "otp_ttl_seconds": 300, "sms_app_hash": "FA+9qCX9VSu", "mode": "live" | "test" }` → the key, **shown once**. `GET /admin/apps`, `GET /admin/stats`.
@@ -151,7 +139,7 @@ Sends one plain notification email (for example a study reminder), with one-clic
 
 ---
 
-## Host your own copy for free (15 minutes)
+## Running your own copy
 
 You need: Node.js 20+, a free Cloudflare account, a domain on Cloudflare DNS, and a free Resend account.
 
@@ -174,7 +162,7 @@ npx wrangler secret put RESEND_API_KEY      # resend.com → add your sending do
 # optional SMS: SMSGATE_USER, SMSGATE_PASS, SMSGATE_PASSPHRASE (or TEXTBEE_API_KEY, TEXTBEE_DEVICE_ID)
 # optional control room: ADMIN_EMAIL, TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID, GEMINI_API_KEY
 # optional phone checks: TELEGRAM_WEBHOOK_SECRET (+ TELEGRAM_BOT_USERNAME in vars),
-#   WHATSAPP_APP_SECRET, WHATSAPP_VERIFY_TOKEN (+ WHATSAPP_NUMBER in vars) — see docs/PHONE-CHECK.md
+#   WHATSAPP_APP_SECRET, WHATSAPP_VERIFY_TOKEN (+ WHATSAPP_NUMBER in vars), see docs/PHONE-CHECK.md
 npx wrangler deploy
 ```
 
@@ -186,7 +174,7 @@ curl -X POST https://YOUR-DOMAIN/admin/apps -H "Authorization: Bearer $ADMIN_TOK
 ```
 
 Everything stays on free tiers: Workers 100 000 requests/day, D1 100 000 row writes/day, Resend 100 emails/day
-(3 000/month), AhaSend 1 000/month, Gemini free tier for the assistant. Telegram and incoming WhatsApp messages are free. Re-check these monthly — see `docs/RESEARCH.md`.
+(3 000/month), AhaSend 1 000/month, Gemini free tier for the assistant. Telegram and incoming WhatsApp messages are free. These limits change, so I re-check them monthly in `docs/RESEARCH.md`.
 
 ## Development
 
@@ -204,26 +192,18 @@ Operations: [RUNBOOK](docs/RUNBOOK.md) · [MAINTENANCE](docs/MAINTENANCE.md) · 
 Reference: [SECURITY](docs/SECURITY.md) · [RESEARCH](docs/RESEARCH.md)
 Policies: [TERMS](TERMS.md) · [PRIVACY](PRIVACY.md) · [ABUSE](ABUSE.md) · [LICENSE](LICENSE) (MIT)
 
-## Control room
+## Admin page
 
-`https://<your domain>/admin` — sign in with an email code to `ADMIN_EMAIL` **and** your authenticator app.
-Enrol the authenticator once with `POST /admin/owner-totp/enroll` (Bearer `ADMIN_TOKEN`). Works on a phone (tab bar) and desktop (sidebar), light and dark.
+`https://<your domain>/admin`. You sign in with an email code sent to `ADMIN_EMAIL` and your authenticator app.
+Set the authenticator up once with `POST /admin/owner-totp/enroll` (Bearer `ADMIN_TOKEN`).
 
-| Tab | What it does |
-|---|---|
-| Overview | codes today, delivery rate and time, free-quota meters, last 7 days |
-| Fixes | problems the 15-minute self-check found, what they mean (from the handbook), one-tap fixes |
-| Assistant | ask questions, get answers from live stats and the handbook; it can act (see below) |
-| Apps & Keys | create apps, rotate / revoke keys, pause, set daily caps |
-| Logs | every delivery attempt for 30 days (no recipients) |
-| Providers | email order, turn providers on/off — applies instantly |
-| Blocklist | block phones, emails, domains, IPs (stored hashed) |
-| Settings | secret ages and rotation reminders, alerts |
+It shows today's codes and delivery rate, how much of each free quota is left, the last 30 days of delivery logs
+(without recipients), and lets you create and rotate keys, pause apps, reorder email providers and block phones,
+emails, domains or IPs.
 
-**AI assistant (optional).** Set `GEMINI_API_KEY` (free key from aistudio.google.com). It acts **on its own only for safe
-actions**: reading stats and logs, running the self-check, blocking an abuser, moving a failing email provider later.
-Anything else (pausing apps, caps, keys, turning providers off) waits for your **Approve** tap. Every action is
-logged and sent to Telegram. It never sees codes, recipients or secrets: emails, phone numbers and API keys are
-removed before anything goes to Gemini. Busy free-tier answers are retried and fall back to lighter models.
+There's an optional helper on the page that uses a free Gemini key (`GEMINI_API_KEY`). It reads stats and the
+handbook to explain problems. It only does harmless things by itself, like running the self-check or blocking an
+abuser. Anything bigger waits for you to approve it. Emails, phone numbers and keys are stripped out before
+anything is sent to Gemini.
 
-CLI: `npm run admin -- help`.
+There's also a CLI: `npm run admin -- help`.
